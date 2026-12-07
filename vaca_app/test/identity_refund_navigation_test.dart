@@ -326,14 +326,16 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  // Explicitly supersedes the former no-entry policy after navigation approval.
+  // The entry is visible in Identity, but the admin screen is opt-in.
   testWidgets(
       'real app reaches passive B refunds and preserves wallet and About',
       (tester) async {
     final before = Map<String, String>.from(storage.values);
     await mount(tester, realApp: true);
 
+    expect(find.text('Reembolsos Stellar testnet'), findsOneWidget);
     expect(find.byType(RefundAdminEntry), findsOneWidget);
+    expect(find.byType(RefundAdminScreen), findsNothing);
     final entry = find.byKey(const ValueKey('refund-admin-entry'));
     expect(entry.hitTestable(), findsOneWidget);
     await tester.tap(entry);
@@ -391,7 +393,7 @@ void main() {
   });
 
   testWidgets(
-      'identity wallet action still invokes its callback without refunds',
+      'identity wallet action invokes its callback without opening refunds',
       (tester) async {
     await mount(tester);
 
@@ -406,7 +408,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('identity About action still opens and returns without refunds',
+  testWidgets('identity About action opens and returns without opening refunds',
       (tester) async {
     await mount(tester);
 
