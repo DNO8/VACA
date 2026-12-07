@@ -1,0 +1,77 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+
+// Pin every directory entry independently of the fixture's ordered SQL apply list.
+const mergedInventory = [
+  '015_d1_testnet_custody.sql',
+  '016_d1_issuance_intents.sql',
+  '017_d1_issuance_sequences.sql',
+  '018_d1_unsigned_transactions.sql',
+  '019_d1_discovery.sql',
+  '020_d1_discovery_queries.sql',
+  '021_d1_discovery_state.sql',
+  '022_d1_operating_credit_observations.sql',
+  '023_d1_legacy_allocation_guard.sql',
+  '024_d1_transaction_history.sql',
+  '025_d1_transaction_queries.sql',
+  '026_d1_operating_credit_queries.sql',
+  '027_d1_issuance_fee_commitments.sql',
+  '028_d1_initial_financial_observations.sql',
+  '029_d1_fresh_initial_financial_observations.sql',
+  '030_d1_signed_transactions.sql',
+  '031_d1_submission_attempts.sql',
+  '032_d1_issuance_outcomes.sql',
+  '033_d1_issuance_sequence_ownership.sql',
+  '034_d1_refund_candidates.sql',
+  '035_d1_refund_financial_observations.sql',
+  '036_d1_refund_signing_journal.sql',
+  '037_d1_refund_submission_attempts.sql',
+  '038_d1_refund_outcomes.sql',
+  '039_d1_beneficiary_claims.sql',
+  '040_d1_refund_lane_fence.sql',
+  '041_d1_remainder_candidates.sql',
+  '042_d1_remainder_financial_membership.sql',
+  '043_d1_remainder_financial_money.sql',
+  '044_d1_remainder_financial_observations.sql',
+  '045_d1_remainder_signing_journal.sql',
+  '046_d1_remainder_submission_attempts.sql',
+  '047_d1_remainder_outcomes.sql',
+  '047a_d1_pre_admission_source_alignment.sql',
+  '048_d1_issuance_mutation_authorization.sql',
+  '049_d1_refund_service_scope.sql',
+  '050_d1_discovery_service_admission.sql',
+  '051_d1_request_service_admission.sql',
+  '052_d1_active_owner_service_admission.sql',
+  '053_d1_refund_candidate_read_service_admission.sql',
+  '054_d1_donor_payment_snapshot.sql',
+  '055_d1_refund_execution_service_admission.sql',
+  '056_d1_due_refund_originals.sql',
+  '057_d1_beneficiary_claim_service_admission.sql',
+  '058_d1_remainder_execution_service_admission.sql',
+  '060_d1_refund_service_scope_administration.sql',
+  '061_d1_automatic_preparation_cores.sql',
+  '062_d1_issuance_service_scope.sql',
+  '063_d1_automatic_preparation_admission.sql',
+  '064_d1_automatic_issuance_cores.sql',
+  '065_d1_automatic_issuance_dispatch.sql',
+  '066_d1_private_issuance_retirement.sql',
+  '067_d1_automatic_issuance_retirement_rpc.sql',
+  '068_d1_issuance_observer_admission.sql',
+  '069_d1_issuance_observer_work.sql',
+  '070_d1_automatic_successor_evidence.sql',
+  '071_d1_automatic_financial_validation.sql',
+  '072_d1_automatic_financial_observations.sql',
+  '073_d1_automatic_signed_transactions.sql',
+  '074_d1_automatic_financial_observation_reader.sql',
+  '075_d1_donor_payment_snapshot_automatic.sql',
+  '076_d1_automatic_shared_issuance_journals.sql',
+  '077_d1_remainder_no_age_evidence.sql',
+];
+
+function withMigrationInventory(entries, runFixture) {
+  assert.deepEqual([...entries].sort(), [...mergedInventory].sort());
+  return runFixture();
+}
+
+module.exports = { withMigrationInventory };
