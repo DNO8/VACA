@@ -1,0 +1,48 @@
+# Keep new backend files local unless they match the D1 or vote source allowlists.
+*
+!/.gitignore
+!/README.md
+!/deno.json
+!/deno.lock
+
+# CB D1 source and tests (also cover main's D1 TypeScript, SQL and CJS paths).
+!/functions/
+!/functions/d1-custody/
+!/functions/d1-custody/*.ts
+!/migrations/
+!/migrations/*_d1_*.sql
+!/tests/
+!/tests/unit/
+!/tests/unit/*.ts
+!/tests/integration/
+!/tests/integration/*.cjs
+!/docs/
+!/docs/d1-*.md
+/docs/d1-refund-automatic-runtime-verification.md
+
+# Main vote sources, test harness and retained D1 SQL fixtures.
+!/functions/vaquita-vote/
+!/functions/vaquita-vote/index.ts
+!/functions/_shared/
+!/functions/_shared/d2-integrity.ts
+!/docs/vote-age-preflight.md
+!/tests/config-boundary.test.cjs
+!/tests/publication-boundary.test.cjs
+!/tests/fixture-paths.test.cjs
+!/tests/retained-schema-loader.test.cjs
+!/tests/edge-harness.mjs
+!/tests/vote-preflight.test.mjs
+!/tests/vote.test.mjs
+!/tests/fixtures/
+!/tests/fixtures/*.ts
+!/tests/fixtures/*.cjs
+!/tests/fixtures/donor-financial-jsonb-vectors.json
+!/tests/fixtures/donor-read-r1-vectors.json
+!/tests/fixtures/retained-014.sql
+!/tests/fixtures/retained-20261011060218.sql
+
+# These stay private even inside otherwise allowlisted directories.
+.env
+.env.*
+node_modules/
+.temp/

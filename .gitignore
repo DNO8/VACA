@@ -1,4 +1,16 @@
 /supabase/.temp/
+/.tooling/
+
+# Private local configuration and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+auth.json
+secrets/
+.ssh/
 
 # Android release signing — nunca versionar
 **/key.properties
@@ -14,67 +26,9 @@
 /shipaton/
 /VACA - documentación/
 
-# Backend — solo archivos ya integrados
-/supabase/*
-!/supabase/README.md
-!/supabase/deno.json
-!/supabase/deno.lock
-!/supabase/docs/
-/supabase/docs/*
-!/supabase/docs/vote-age-preflight.md
-!/supabase/functions/
-/supabase/functions/*
-!/supabase/functions/d1-custody/
-/supabase/functions/d1-custody/*
-!/supabase/functions/d1-custody/issuance-plan.ts
-!/supabase/functions/d1-custody/preparation-types.ts
-!/supabase/functions/d1-custody/unsigned-transaction.ts
-!/supabase/functions/d1-custody/discovery.ts
-!/supabase/functions/d1-custody/transaction-observation.ts
-!/supabase/functions/d1-custody/custody-error.ts
-!/supabase/functions/d1-custody/discovery-source.ts
-!/supabase/functions/vaquita-vote/
-/supabase/functions/vaquita-vote/*
-!/supabase/functions/vaquita-vote/index.ts
-!/supabase/functions/_shared/
-/supabase/functions/_shared/*
-!/supabase/functions/_shared/d2-integrity.ts
-!/supabase/migrations/
-/supabase/migrations/*
-!/supabase/migrations/015_d1_testnet_custody.sql
-!/supabase/migrations/016_d1_issuance_intents.sql
-!/supabase/migrations/017_d1_issuance_sequences.sql
-!/supabase/migrations/018_d1_unsigned_transactions.sql
-!/supabase/migrations/023_d1_legacy_allocation_guard.sql
-!/supabase/migrations/033_d1_issuance_sequence_ownership.sql
-!/supabase/tests/
-/supabase/tests/*
-!/supabase/tests/config-boundary.test.cjs
-!/supabase/tests/edge-harness.mjs
-!/supabase/tests/vote-preflight.test.mjs
-!/supabase/tests/vote.test.mjs
-!/supabase/tests/fixtures/
-/supabase/tests/fixtures/*
-!/supabase/tests/fixtures/retained-014.sql
-!/supabase/tests/fixtures/retained-20261011060218.sql
-!/supabase/tests/integration/
-/supabase/tests/integration/*
-!/supabase/tests/integration/fixture-runtime.cjs
-!/supabase/tests/integration/fixture-runtime.test.cjs
-!/supabase/tests/integration/preparation-database.test.cjs
-!/supabase/tests/integration/issuance-journal-database.test.cjs
-!/supabase/tests/integration/issuance-sequence-ownership.test.cjs
-!/supabase/tests/unit/
-/supabase/tests/unit/*
-!/supabase/tests/unit/issuance-plan.test.ts
-!/supabase/tests/unit/unsigned-transaction.test.ts
-!/supabase/tests/unit/discovery.test.ts
-!/supabase/tests/unit/transaction-observation.test.ts
-!/supabase/tests/unit/discovery-source.test.ts
-!/supabase/tests/unit/transaction-source.test.ts
-!/supabase/tests/unit/pool-observation.test.ts
-!/supabase/tests/unit/discovery-source-boundaries.test.ts
+# Las excepciones de código y pruebas del backend viven en supabase/.gitignore.
 
 # Tooling local de agentes
 /.atl/
+/.pi/
 /.windsurf/
