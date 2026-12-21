@@ -89,7 +89,7 @@ const freshness = Object.freeze({ maximumAgeSeconds: 30, futureToleranceSeconds:
 
 /** Internal post-authentication composition; never establishes service identity itself. */
 export function createAutomaticIssuanceProcessor(dependencies: AutomaticIssuanceProcessorDependencies):
-  (notification: unknown) => Promise<AutomaticIssuanceProgress> {
+  (notification: unknown, canContinue?: () => boolean) => Promise<AutomaticIssuanceProgress> {
   const { actor, namespace, pool, client, firstLedger, operatingCreditOperationId, fetcher, now, loadPoolSigner } = dependencies;
   const teamFunders = Object.freeze([...dependencies.teamFunders]);
   check(StrKey.isValidEd25519PublicKey(actor) && StrKey.isValidEd25519PublicKey(pool) && actor !== pool &&
@@ -111,7 +111,7 @@ export function createAutomaticIssuanceProcessor(dependencies: AutomaticIssuance
   const transport: Client = Object.freeze({ rpc: client.rpc.bind(client) });
   const prepare = createAutomaticPreparation(scope, { client: transport, payments: new TestnetPayments(fetcher) });
 
-  return async (notification) => {
+  return async (notification, canContinue) => {
     const transaction_hash = field(notification, "transaction_hash"), operation_id = field(notification, "operation_id");
     const incident_id = field(notification, "incident_id");
     if (!object(notification) || Reflect.ownKeys(notification).length !== 3 ||
@@ -186,9 +186,19 @@ export function createAutomaticIssuanceProcessor(dependencies: AutomaticIssuance
       }
       if (outcome === null) {
         const discovery = new DiscoveryDatabase(journal, namespace, actor);
-        const income = await ingestDiscoveryPage(discovery, source);
+        // Only a fresh turn may advance one more acknowledged page per journal.
+        // A short page never proves coverage; a validated empty page still must.
+        const fresh = attempt === null && attemptedHash === undefined;
+        let income = await ingestDiscoveryPage(discovery, source);
+        if (fresh && !income.completeAtAnchor && income.receipt.record_count < 50 && canContinue?.()) {
+          income = await ingestDiscoveryPage(discovery, source);
+        }
         if (!income.completeAtAnchor) return progress("discovery_pending");
-        const history = await ingestTransactionPage(new TransactionHistoryDatabase(journal, namespace, actor, pool, "TESTNET"), source);
+        const transactions = new TransactionHistoryDatabase(journal, namespace, actor, pool, "TESTNET");
+        let history = await ingestTransactionPage(transactions, source);
+        if (fresh && !history.completeAtAnchor && history.receipt.page_record_count < 100 && canContinue?.()) {
+          history = await ingestTransactionPage(transactions, source);
+        }
         if (!history.completeAtAnchor) return progress("history_pending");
         check(sameAnchor(income.anchor, history.anchor));
         if (attempt !== null || attemptedHash !== undefined) {
@@ -241,10 +251,16 @@ export function createAutomaticIssuanceProcessor(dependencies: AutomaticIssuance
                 field(currentCommitment, "authorized_by") === actor &&
                 sameData(reservation, field(currentCommitment, "reservation")) &&
                 field(currentCommitment, "issuance_fee_stroops") === unsignedTx.fee);
-              const covered = await readTransactionHistory(journal, namespace, actor, pool);
+              // Drain both independent reads before propagating failures (including scope denial).
+              const [historyRead, creditRead] = await Promise.allSettled([
+                readTransactionHistory(journal, namespace, actor, pool),
+                readOperatingCredits(journal, namespace, actor, pool),
+              ]);
+              if (historyRead.status === "rejected") throw historyRead.reason;
+              if (creditRead.status === "rejected") throw creditRead.reason;
+              const covered = historyRead.value, credits = creditRead.value;
               const historyCheckpoint = covered.state.checkpoint;
               check(historyCheckpoint && sameAnchor(historyCheckpoint, checkpoint));
-              const credits = await readOperatingCredits(journal, namespace, actor, pool);
               check(sameData(covered.state.income_state, credits.state.discovery_state));
               const loadEvidence = createAutomaticSuccessorEvidence({ ...scope, request_id }, journal);
               const evidence = await loadEvidence().catch(error => {

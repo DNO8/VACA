@@ -1,5 +1,6 @@
 import { deepStrictEqual as equal, ok, rejects } from "node:assert/strict";
 import { createAutomaticIssuanceProcessor } from "../../functions/d1-custody/automatic-issuance-processor.ts";
+import { createAutomaticIssuanceTick } from "../../functions/d1-custody/automatic-issuance-tick.ts";
 import { fixture, request_id } from "../fixtures/automatic-issuance-processor.ts";
 import { automaticFixture, seedLegacyAttempt } from "../fixtures/automatic-issuance-journals.ts";
 
@@ -158,6 +159,73 @@ const pendingWrites = [history, credit, "d1_register_issuance_intent", "d1_reser
   "d1_save_unsigned_transaction", hold];
 const sensitiveEffects = (h: H) => [count(h, "key"), count(h, sign) + count(h, "d1_record_automatic_signed_transaction"),
   count(h, claim) + count(h, "d1_claim_automatic_submission_attempt"), count(h, "POST")];
+
+Deno.test("one bounded tick covers both journals and submits only once", async () => {
+  const h = automaticFixture();
+  const process = createAutomaticIssuanceProcessor(h.dependencies);
+  const reports: string[] = [];
+  const tick = createAutomaticIssuanceTick({
+    async scan() {},
+    work: {
+      async select() {
+        return { status: "selected", work: { ...h.hint, memo_hash: "a".repeat(64), confirmed_at: 1795930400, ledger: 10,
+          request_id: reports.length ? h.request_id : null, disposition: "ready", version: "1", retired: false,
+          due_at: null, last_phase: null, attempt_id: null, outcome: null, cb_seen: false } } as const;
+      },
+      async record(work, progress) { reports.push(progress.phase); return work; },
+    },
+    process,
+    async retire() { throw Error("unexpected retirement"); },
+  });
+  await h.withCreationFetch(tick);
+  equal(reports, ["submission_acknowledged"]);
+  equal(h.mutations, ["admission", discovery, discovery, history, ...pendingWrites, persist, automaticSign, automaticClaim]);
+  equal(sensitiveEffects(h), [1, 1, 1, 1]);
+  await tick();
+  equal(reports, ["submission_acknowledged", "attempt_pending"]);
+  equal(sensitiveEffects(h), [1, 1, 1, 1]);
+});
+
+Deno.test("continuation checks the budget again after history and never repeats a lost write", async () => {
+  const h = automaticFixture();
+  let checks = 0;
+  const run = createAutomaticIssuanceProcessor(h.dependencies);
+  phase(await run(h.hint, () => ++checks === 1), "history_pending", h.request_id);
+  equal(checks, 2);
+  equal(h.mutations, ["admission", discovery, discovery, history]);
+  equal(sensitiveEffects(h), [0, 0, 0, 0]);
+
+  const lost = automaticFixture(), rpc = lost.dependencies.client.rpc;
+  lost.dependencies.client.rpc = async (name, args) => {
+    const result = await rpc(name, args);
+    if (args.p_operation === discovery) throw Error("lost receipt");
+    return result;
+  };
+  await rejects(createAutomaticIssuanceProcessor(lost.dependencies)(lost.hint, () => true), { status: 503 });
+  equal(lost.mutations, ["admission", discovery]);
+  equal(count(lost, "income"), 1);
+  equal(sensitiveEffects(lost), [0, 0, 0, 0]);
+});
+
+Deno.test("persisted history and credit inventory reads overlap before signing", async () => {
+  const h = automaticFixture();
+  const rpc = h.dependencies.client.rpc;
+  let creditStarted = false, overlap: boolean | undefined;
+  h.dependencies.client.rpc = async (name, args) => {
+    // The credit reader starts by loading discovery, before reading its credit inventory.
+    if (args.p_operation === "d1_load_discovery_state" && h.mutations.includes(hold)) creditStarted = true;
+    if (args.p_operation === "d1_load_transaction_history_state" && h.mutations.includes(hold)) {
+      await Promise.resolve();
+      overlap ??= creditStarted;
+    }
+    return await rpc(name, args);
+  };
+  const run = createAutomaticIssuanceProcessor(h.dependencies);
+  await reachCapturedFinancialGate(h, run);
+  phase(await h.withCreationFetch(() => run(h.hint)), "submission_acknowledged", h.request_id);
+  ok(overlap);
+  equal(sensitiveEffects(h), [1, 1, 1, 1]);
+});
 
 async function reachCapturedFinancialGate(h: H, run: ReturnType<typeof createAutomaticIssuanceProcessor>) {
   const progress = async (phase: string) => {

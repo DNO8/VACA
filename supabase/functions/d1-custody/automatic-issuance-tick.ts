@@ -6,7 +6,7 @@ import type { AutomaticIssuanceWorkPort } from "./automatic-issuance-work-port.t
 export interface AutomaticIssuanceTickDependencies {
   readonly scan: () => Promise<unknown>;
   readonly work: AutomaticIssuanceWorkPort;
-  readonly process: (notification: AutomaticIssuanceNotification) => Promise<AutomaticIssuanceProgress>;
+  readonly process: (notification: AutomaticIssuanceNotification, canContinue: () => boolean) => Promise<AutomaticIssuanceProgress>;
   readonly retire: (request_id: string) => Promise<unknown>;
 }
 
@@ -50,6 +50,9 @@ export function createAutomaticIssuanceTick(dependencies: AutomaticIssuanceTickD
   const retire = dependencies.retire.bind(dependencies);
 
   return async () => {
+    // Reserve most of the worker's 25s window for financial checks and submission.
+    const started = performance.now();
+    const canContinue = () => performance.now() - started < 5_000;
     await scan();
     const selection = await select();
     if (selection.status !== "selected" || selection.work.disposition !== "ready") return;
@@ -62,7 +65,7 @@ export function createAutomaticIssuanceTick(dependencies: AutomaticIssuanceTickD
       throw invalidWork();
     }
     const notification = Object.freeze({ transaction_hash, operation_id, incident_id });
-    const progress = snapshotProgress(await process(notification), priorRequest);
+    const progress = snapshotProgress(await process(notification, canContinue), priorRequest);
     const recorded = await record(selected, progress);
     if (progress.phase !== "included_unobserved" && progress.phase !== "cb_observed") return;
     const retired = data(recorded, "retired");
