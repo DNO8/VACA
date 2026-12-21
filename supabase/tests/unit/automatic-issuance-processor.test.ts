@@ -207,6 +207,36 @@ Deno.test("continuation checks the budget again after history and never repeats 
   equal(sensitiveEffects(lost), [0, 0, 0, 0]);
 });
 
+Deno.test("scope denial drains the in-flight sibling but prevents any further RPC", async () => {
+  const h = automaticFixture(), rpc = h.dependencies.client.rpc;
+  const inventory: string[] = [];
+  let drained = false;
+  h.dependencies.client.rpc = async (name, args) => {
+    const op = String(args.p_operation);
+    if (h.mutations.includes(hold) && (inventory.length || op === "d1_load_transaction_history_state")) {
+      inventory.push(op);
+      if (op === "d1_load_transaction_history_state") {
+        return { data: null, error: { code: "42501", message: "unauthorized_issuance_service_scope" } };
+      }
+      if (op === "d1_load_discovery_state") {
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        const result = await rpc(name, args);
+        drained = true;
+        return result;
+      }
+    }
+    return await rpc(name, args);
+  };
+  const run = createAutomaticIssuanceProcessor(h.dependencies);
+  await reachCapturedFinancialGate(h, run);
+  await error(run(h.hint), "unauthorized_issuance_service_scope", 403);
+  ok(drained);
+  equal(inventory, ["d1_load_transaction_history_state", "d1_load_discovery_state"]);
+  equal(h.mutations, pendingWrites);
+  equal(sensitiveEffects(h), [0, 0, 0, 0]);
+  equal(h.winner(), null);
+});
+
 Deno.test("persisted history and credit inventory reads overlap before signing", async () => {
   const h = automaticFixture();
   const rpc = h.dependencies.client.rpc;

@@ -135,6 +135,7 @@ export function createAutomaticIssuanceProcessor(dependencies: AutomaticIssuance
       check(field(data, "pool") === pool && field(data, "namespace") === namespace && field(data, "network") === "TESTNET");
     }
     const journal: Client = { async rpc(name, parameters) {
+      if (denied) throw new CustodyError("unauthorized_issuance_service_scope", 403);
       if (name === "d1_claim_submission_attempt") claimStarted = true;
       const result = await dispatcher.rpc(name, parameters);
       const data = field(result, "data"), error = field(result, "error");
