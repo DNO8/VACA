@@ -1,12 +1,13 @@
 import { strict as A } from "node:assert";
 import { createHash } from "node:crypto";
+import { automaticFixture, seedLegacyAttempt } from "../fixtures/automatic-issuance-journals.ts";
 import { fixture, request_id } from "../fixtures/automatic-issuance-processor.ts";
 import { createAutomaticIssuanceProcessor as create } from "../../functions/d1-custody/automatic-issuance-processor.ts";
 import { submitAutomaticIssuance } from "../../functions/d1-custody/automatic-issuance-submission.ts";
 type H = ReturnType<typeof fixture>;
 const sha = (v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const mark = (h:H)=>sha([h.mutations,h.attempt()]);
-const phase = (v:unknown,p:string)=>{A.deepEqual(v,{request_id,phase:p});A.ok(Object.isFrozen(v));};
+const phase = (v:unknown,p:string,id=request_id)=>{A.deepEqual(v,{request_id:id,phase:p});A.ok(Object.isFrozen(v));};
 const err = (code:string,status:number)=>({message:code,code,status});
 function wire(h:H, edit:(op:string,r:any,p:any)=>void){const original=h.dependencies.client.rpc; h.dependencies.client.rpc=async(n,p)=>{const r=await original(n,p);edit(String(p.p_operation??n),r.data,p);return r;};}
 Deno.test("S2/S4 unmatched incident, expired admission and conflicting replay stop at exact boundary",async()=>{
@@ -20,26 +21,119 @@ Deno.test("S4 changed allocation, request origin or confirmation cutoff never op
  const h=fixture();wire(h,(op,r)=>{if(op==="d1_prepare_automatic")f(r,h);});const run=create(h.dependencies);
  for(let i=0;i<2;i++){const before=mark(h);await A.rejects(run(h.hint),err("automatic_preparation_unknown",503));if(i)A.equal(mark(h),before);}A.deepEqual(h.calls.map(c=>c[0]),Array(2).fill("d1_prepare_automatic"));A.deepEqual(h.mutations,["admission"]);
  }});
-Deno.test("S2/S5 late revocation after signed persistence, then captured ports and fresh claim",async()=>{
- const h=fixture(),run=create(h.dependencies);const never=()=>{throw Error("port rebound");};h.dependencies.source.readAccountAtCheckpoint=never;h.dependencies.client.rpc=never;
- phase(await run(h.hint),"history_pending");h.modes.deny="d1_claim_submission_attempt";
- await A.rejects(run(h.hint),err("unauthorized_issuance_service_scope",403));A.equal(h.events.at(-1),h.modes.deny);A.ok(h.mutations.includes("d1_record_signed_transaction"));A.equal(h.attempt(),null);A.ok(!h.events.includes("POST"));
- h.modes.deny="";phase(await run(h.hint),"submission_acknowledged");A.equal(h.events.filter(x=>x==="POST").length,1);
- });
-Deno.test("S1/S2/S4 ambiguous claim acknowledgement, historical principals and distinct snapshot",async()=>{
- const h=fixture();let alternate=false,lose=true;const hash="8".repeat(64),other=h.dependencies.teamFunders[0];wire(h,(op,r,p)=>{
- if(op==="d1_claim_submission_attempt" && lose){lose=false;throw Error("lost claim reply");}
- if(!alternate)return;if(op==="d1_load_submission_attempt" && r.attempt){r.attempt.authorized_by=other;r.attempt.snapshot_hash=hash;}
- if(op==="d1_load_initial_financial_observation" && p.p_payload.p_snapshot_hash===hash){r.observation.snapshot_hash=hash;r.observation.authorized_by=other;}
- });const run=create(h.dependencies);phase(await run(h.hint),"history_pending");phase(await run(h.hint),"submission_unknown");A.ok(h.attempt());A.ok(!h.events.includes("POST"));alternate=true;
- const before=mark(h);for(let i=0;i<2;i++)phase(await run(h.hint),"attempt_pending");A.equal(mark(h),before);A.equal(h.events.filter(x=>x==="key").length,1);A.equal(h.events.filter(x=>x==="d1_claim_submission_attempt").length,1);A.ok(!h.events.includes("POST"));
- });
-Deno.test("S1/S4/S6 replay requires fresh exact CB economics and independently validated inclusion",async()=>{
- for(const incl of ["failed","success"] as const){const h=fixture();let mode="missing";const fetcher=h.dependencies.fetcher;h.dependencies.fetcher=async(i,init)=>{const r=await fetcher(i,init);if(String(i).includes("/claimable_balances/") && mode==="wrong"){const j=await r.json();j.amount="9.9999999";return Response.json(j);}return r;};h.dependencies.now=()=>mode==="stale"?800:733;
- wire(h,(op,r)=>{if(op==="d1_load_issuance_outcome"&&r.outcome){r.outcome.authorized_by=h.dependencies.teamFunders[0];if(mode==="corrupt")r.outcome.transaction_hash="7".repeat(64);}});
- const run=create(h.dependencies);phase(await run(h.hint),"history_pending");h.modes.ambiguous=true;phase(await run(h.hint),"submission_unknown");h.modes.include=incl;phase(await run(h.hint),"history_pending");phase(await run(h.hint),incl==="failed"?"issuance_failed":"included_unobserved");const before=mark(h);h.modes.present=true;
- for(mode of ["wrong","stale","valid"]){phase(await run(h.hint),incl==="failed"?"issuance_failed":mode==="valid"?"cb_observed":"included_unobserved");A.equal(mark(h),before);}mode="corrupt";await A.rejects(run(h.hint),err("initial_issuance_journal_unavailable",503));A.equal(mark(h),before);A.equal(h.events.filter(x=>x==="POST").length,1);}
- });
+const automaticClaim = "d1_claim_automatic_submission_attempt";
+const automaticSign = "d1_record_automatic_signed_transaction";
+type Automatic = ReturnType<typeof automaticFixture>;
+
+async function capturedTurn(h: Automatic) {
+  const run = create(h.dependencies);
+  const never = (): never => { throw Error("port rebound"); };
+  h.dependencies.source.readAccountAtCheckpoint = never;
+  h.dependencies.client.rpc = never;
+  const turn = async (expected: string) => phase(await run(h.hint), expected, h.request_id);
+  await turn("discovery_pending");
+  await turn("history_pending");
+  return { turn, submit: () => h.withCreationFetch(() => run(h.hint)) };
+}
+
+Deno.test("S2/S5 late revocation leaves an orphan; a clean journal permits one claim and POST", async () => {
+  const h = automaticFixture();
+  const { submit, turn } = await capturedTurn(h);
+  h.modes.deny = automaticClaim;
+  await A.rejects(submit(), err("unauthorized_issuance_service_scope", 403));
+  A.equal(h.events.at(-1), automaticClaim);
+  A.equal(h.mutations.at(-1), automaticSign);
+  A.equal(h.winner(), null);
+  const before = mark(h);
+  h.modes.deny = "";
+  await turn("submission_unknown");
+  A.equal(mark(h), before);
+  A.equal(h.winner(), null);
+  A.deepEqual(sensitive(h), ["key", automaticSign, automaticClaim]);
+
+  const fresh = automaticFixture();
+  const next = await capturedTurn(fresh);
+  phase(await next.submit(), "submission_acknowledged", fresh.request_id);
+  A.ok(fresh.winner());
+  A.deepEqual(sensitive(fresh), ["key", automaticSign, automaticClaim, "POST"]);
+});
+
+Deno.test("S1/S2/S4 ambiguous claim acknowledgement, historical principals and distinct snapshot", async () => {
+  const h = automaticFixture("lost to other actor");
+  const { submit, turn } = await capturedTurn(h);
+  phase(await submit(), "submission_unknown", h.request_id);
+  const owner = h.winner();
+  A.ok(owner);
+  A.equal(owner.authorized_by, h.dependencies.teamFunders[0]);
+  A.notEqual(owner.authorized_by, h.dependencies.actor);
+  const signedHash = h.calls.find(([name]) => name === automaticSign)?.[1].p_snapshot_hash;
+  A.ok(signedHash);
+  A.notEqual(signedHash, owner.snapshot_hash);
+  const before = mark(h);
+  for (let i = 0; i < 2; i++) {
+    const start = h.calls.length;
+    await turn("attempt_pending");
+    A.deepEqual(h.calls.slice(start).filter(([n]) => n === "d1_load_automatic_financial_observation")
+      .map(([, args]) => args.p_snapshot_hash), [signedHash, owner.snapshot_hash]);
+    A.deepEqual(h.winner(), owner);
+    A.equal(mark(h), before);
+  }
+  A.deepEqual(sensitive(h), ["key", automaticSign, automaticClaim]);
+});
+
+Deno.test("S1/S4/S6 replay requires fresh exact CB economics and independently validated inclusion", async () => {
+  const pending = automaticFixture("", () => { throw Error("synthetic connection lost"); });
+  const { submit, turn } = await capturedTurn(pending);
+  phase(await submit(), "submission_unknown", pending.request_id);
+  const owner = pending.winner();
+  A.ok(owner);
+  const saved = mark(pending);
+  await turn("attempt_pending");
+  A.deepEqual(pending.winner(), owner);
+  A.equal(mark(pending), saved);
+  A.deepEqual(sensitive(pending), ["key", automaticSign, automaticClaim, "POST"]);
+
+  // Only a shared journal owner can authorize recording inclusion. Seed it without dispatching.
+  for (const incl of ["failed", "success"] as const) {
+    const h = fixture();
+    await seedLegacyAttempt(h);
+    const attempt = h.attempt();
+    A.ok(attempt);
+    h.events.length = 0;
+    let mode = "missing";
+    const fetcher = h.dependencies.fetcher;
+    h.dependencies.fetcher = async (i, init) => {
+      const response = await fetcher(i, init);
+      if (String(i).includes("/claimable_balances/") && mode === "wrong") {
+        return Response.json({ ...await response.json(), amount: "9.9999999" });
+      }
+      return response;
+    };
+    h.dependencies.now = () => mode === "stale" ? 800 : 733;
+    wire(h, (op, r) => {
+      if (op === "d1_load_issuance_outcome" && r.outcome) {
+        r.outcome.authorized_by = h.dependencies.teamFunders[0];
+        if (mode === "corrupt") r.outcome.transaction_hash = "7".repeat(64);
+      }
+    });
+    const run = create(h.dependencies);
+    h.modes.include = incl;
+    phase(await run(h.hint), "history_pending");
+    phase(await run(h.hint), incl === "failed" ? "issuance_failed" : "included_unobserved");
+    const before = mark(h);
+    h.modes.present = true;
+    for (mode of ["wrong", "stale", "valid"]) {
+      phase(await run(h.hint), incl === "failed" ? "issuance_failed" : mode === "valid" ? "cb_observed" : "included_unobserved");
+      A.equal(mark(h), before);
+    }
+    mode = "corrupt";
+    await A.rejects(run(h.hint), err("initial_issuance_journal_unavailable", 503));
+    A.equal(mark(h), before);
+    A.deepEqual(h.attempt(), attempt);
+    A.equal(h.mutations.filter(n => n === "d1_record_issuance_outcome").length, 1);
+    A.deepEqual(sensitive(h), []);
+  }
+});
 
 const persist = "d1_record_automatic_financial_observation";
 const freshPersist = "d1_record_fresh_automatic_financial_observation";
